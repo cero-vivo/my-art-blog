@@ -10,5 +10,5 @@ export function resolveBlogImage(source?: string | null): string {
 }
 
 export function isMigratedBlogImage(url: string): boolean {
-  return /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/my-art-blog-6140d\.appspot\.com\/o\/articles%2F[A-Za-z0-9_-]+%2F[A-Za-z0-9_-]+%2Fcover\.webp\?alt=media$/.test(url);
+  return /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/my-art-blog-6140d\.appspot\.com\/o\/articles%2F[A-Za-z0-9_-]+%2F[A-Za-z0-9_-]+%2Fcover(?:-[a-f0-9]{32})?\.webp\?alt=media$/.test(url);
 }

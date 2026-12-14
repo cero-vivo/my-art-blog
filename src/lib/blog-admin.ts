@@ -1,8 +1,10 @@
 "use client";
 
-import { collection, doc, getDoc, getDocs, query, runTransaction, Timestamp, where } from "firebase/firestore";
+import { collection, doc, getDoc, getDocFromServer, getDocs, query, runTransaction, Timestamp, where } from "firebase/firestore";
 import { getIdTokenResult, User } from "firebase/auth";
-import { db } from "@/firebase";
+import { getStorage, ref as objectRef, uploadBytes } from "firebase/storage";
+import { db, firebase } from "@/firebase";
+import { coverBytes, coverFilename } from "./blog-cover";
 import { ADMIN_ENABLED, ADMIN_UID, AUTHOR_ID, BUCKET } from "./blog-identity";
 
 export async function canAdmin(user: User) {
@@ -12,7 +14,7 @@ export async function canAdmin(user: User) {
 }
 
 export type Entry = { id: string; title: string; state: string; pending?: boolean; publishedDate?: string | null };
-export type Editing = Entry & { markdown: string };
+export type Editing = Entry & { markdown: string; coverUrl?: string; coverData?: string };
 const MAX = 120_000;
 const articles = () => collection(db, "articles");
 const drafts = () => collection(db, "registros_admin_drafts");
@@ -60,7 +62,8 @@ export async function readArticle(id: string): Promise<Editing> {
   const item = live.data();
   const staged = draft.data();
   if ((item && !matchOwner(item)) || item?.state === "DELETE" || (!item && !staged)) throw new Error("Artículo no encontrado.");
-  if (staged) return { ...summary(id, item ?? staged, true), title: staged.title, markdown: staged.markdown };
+  if (staged) return { ...summary(id, item ?? staged, true), title: staged.title, markdown: staged.markdown,
+    coverUrl: item?.main_photo_url, coverData: typeof staged.coverData === "string" ? staged.coverData : undefined };
   if (!item) throw new Error("Artículo no encontrado.");
   let markdown = item.contentMarkdown;
   if (typeof markdown !== "string") {
@@ -70,20 +73,22 @@ export async function readArticle(id: string): Promise<Editing> {
     if (!response.ok) throw new Error("No pude cargar el texto original.");
     markdown = await response.text();
   }
-  return { ...summary(id, item, false), markdown };
+  return { ...summary(id, item, false), markdown, coverUrl: item.main_photo_url };
 }
 
-export async function saveDraft(id: string, title: string, markdown: string) {
+export async function saveDraft(id: string, title: string, markdown: string, coverData = "") {
   if (id) validId(id);
   const titleClean = title.trim();
   if (!titleClean || titleClean.length > 180 || !markdown.trim() || markdown.length > MAX) {
     throw new Error("Agregá un título y un texto válidos.");
   }
+  if (coverData) coverBytes(coverData);
+  if (new TextEncoder().encode(markdown).length + coverData.length > 900_000) throw new Error("El borrador supera el tamaño permitido.");
   const ref = id ? doc(drafts(), id) : doc(drafts());
   await runTransaction(db, async (tx) => {
     const live = (await tx.get(doc(articles(), ref.id))).data();
     if (live && (!matchOwner(live) || live.state === "DELETE")) throw new Error("Artículo no disponible.");
-    tx.set(ref, { title: titleClean, markdown, updatedAt: Timestamp.now() });
+    tx.set(ref, { title: titleClean, markdown, ...(coverData ? { coverData } : {}), updatedAt: Timestamp.now() });
   });
   return ref.id;
 }
@@ -92,12 +97,25 @@ export async function changeArticle(id: string, action: "publish" | "hide" | "de
   validId(id);
   const liveRef = doc(articles(), id);
   const draftRef = doc(drafts(), id);
+  const savedCover = action === "publish" ? (await getDocFromServer(draftRef)).data()?.coverData ?? "" : "";
+  let nextCover: string | undefined;
+  if (savedCover) {
+    const bytes = coverBytes(savedCover);
+    const path = "articles/" + AUTHOR_ID + "/" + id + "/" + await coverFilename(bytes);
+    await uploadBytes(objectRef(getStorage(firebase), path), bytes, {
+      contentType: "image/webp", cacheControl: "public,max-age=31536000,immutable",
+    });
+    nextCover = "https://firebasestorage.googleapis.com/v0/b/" + BUCKET + "/o/" +
+      encodeURIComponent(path) + "?alt=media";
+  }
   await runTransaction(db, async (tx) => {
     const before = (await tx.get(liveRef)).data();
     const staged = (await tx.get(draftRef)).data();
     if ((before && (!matchOwner(before) || before.state === "DELETE")) || (!before && !staged)) throw new Error("Artículo no disponible.");
     if (action === "publish") {
-      const fromDraft = staged ? { title: staged.title, contentMarkdown: staged.markdown } : {};
+      if ((staged?.coverData ?? "") !== savedCover) throw new Error("La portada cambió en otra pestaña. Abrí el artículo de nuevo.");
+      const fromDraft = staged ? { title: staged.title, contentMarkdown: staged.markdown,
+        ...(nextCover ? { main_photo_url: nextCover } : {}) } : {};
       if (before) tx.update(liveRef, { ...fromDraft, state: "PUBLISHED" });
       else tx.set(liveRef, { ...fromDraft, author: { id: AUTHOR_ID, alias: "Zero" }, publishedDate: Timestamp.now(), state: "PUBLISHED" });
       if (staged) tx.delete(draftRef);
