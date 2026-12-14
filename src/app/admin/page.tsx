@@ -1,12 +1,14 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { browserSessionPersistence, getAuth, GoogleAuthProvider, onAuthStateChanged, setPersistence, signInWithPopup, signOut, User } from "firebase/auth";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { firebase } from "@/firebase";
 import { canAdmin, changeArticle, listArticles, readArticle, saveDraft, type Editing, type Entry } from "@/lib/blog-admin";
 import { ADMIN_ENABLED } from "@/lib/blog-identity";
+import { prepareCover } from "@/lib/blog-cover";
+import { resolveBlogImage } from "@/utils/blog-images";
 import styles from "./admin.module.css";
 
 const blank: Editing = { id: "", title: "", markdown: "", state: "DRAFT" };
@@ -63,11 +65,22 @@ export default function AdminPage() {
     if (dirty && !window.confirm("¿Descartar los cambios sin guardar?")) return;
     setCurrent(blank); setDirty(false); setPreview(false); setRemove(false);
   }
+  function pickCover(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !current) return;
+    const target = current.id;
+    void work(async () => {
+      const coverData = await prepareCover(file);
+      setCurrent((value) => value?.id === target ? { ...value, coverData } : value);
+      setDirty(true);
+    });
+  }
   function save(e: FormEvent) {
     e.preventDefault();
     if (!current) return;
     void work(async () => {
-      const id = await saveDraft(current.id, current.title, current.markdown);
+      const id = await saveDraft(current.id, current.title, current.markdown, current.coverData);
       setCurrent(await readArticle(id));
       setDirty(false); setPreview(true); await refresh();
       setNotice(current.state === "PUBLISHED" ? "Cambios guardados. Revisá el preview antes de publicarlos." : "Borrador guardado.");
@@ -98,7 +111,7 @@ export default function AdminPage() {
         await signInWithPopup(auth, provider);
       })}>Continuar con Google</button>
     </section> : !unlocked ? <p>Comprobando permisos de administración…</p> : <div className={styles.grid}>
-      <aside><button type="button" onClick={begin}>Nuevo artículo</button>
+      <aside><button type="button" disabled={busy} onClick={begin}>Nuevo artículo</button>
         <h2>Artículos</h2>
         <ul className={styles.entries}>{entries.filter((x) => x.state !== "DELETE").map((entry) =>
           <li key={entry.id}><button type="button" aria-current={current?.id === entry.id} disabled={busy} onClick={() => void select(entry)}>
@@ -108,11 +121,31 @@ export default function AdminPage() {
       {current ? <section>
         <form onSubmit={save}>
           <label>Título<input maxLength={180} required value={current.title} onChange={(e) => { setCurrent({ ...current, title: e.target.value }); setDirty(true); }} /></label>
+          <section className={styles.coverField}>
+            <label>Portada del artículo
+              <input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={pickCover} />
+            </label>
+            <p>JPG, PNG o WebP. Podés previsualizar la portada antes de publicar.</p>
+            {(current.coverData || current.coverUrl) && (
+              // Local draft image or an already optimized public cover.
+              // eslint-disable-next-line @next/next/no-img-element
+              <img className={styles.coverThumb} src={current.coverData || resolveBlogImage(current.coverUrl)}
+                alt={current.coverData ? "Portada por publicar" : "Portada actual"} />
+            )}
+            {current.coverData && <button type="button" disabled={busy} onClick={() => {
+              setCurrent({ ...current, coverData: undefined }); setDirty(true);
+            }}>Descartar cambio de portada</button>}
+          </section>
           <div className={styles.actions}>
             <button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>Editar</button>
             <button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>Vista previa</button>
           </div>
-          {preview ? <article className={styles.preview}><h2>{current.title || "Sin título"}</h2><ReactMarkdown remarkPlugins={[remarkGfm]}>{current.markdown}</ReactMarkdown></article>
+          {preview ? <article className={styles.preview}><h2>{current.title || "Sin título"}</h2>
+            {(current.coverData || current.coverUrl) && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img className={styles.previewCover} src={current.coverData || resolveBlogImage(current.coverUrl)} alt="Portada en vista previa" />
+            )}
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{current.markdown}</ReactMarkdown></article>
             : <label>Texto (Markdown)<textarea rows={18} maxLength={120000} required value={current.markdown} onChange={(e) => { setCurrent({ ...current, markdown: e.target.value }); setDirty(true); }} /></label>}
           <button disabled={busy || !dirty}>Guardar borrador</button>
         </form>
