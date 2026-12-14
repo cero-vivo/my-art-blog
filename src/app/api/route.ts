@@ -1,29 +1,28 @@
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, startAfter, where } from "firebase/firestore";
-import { db, firebase } from "@/firebase";
-import { Article } from "@/types/types";
+import { collection, getDocs, query, where } from "firebase/firestore";
+import { db } from "@/firebase";
+import { AUTHOR_ID } from "@/lib/blog-identity";
 import { NextRequest, NextResponse } from "next/server";
 
+export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
-
-	const articlesRef = collection(db, "articles")
-	const searchParams = req.nextUrl.searchParams
-	const cursorId = searchParams.get("cursorId") || null
-	const cursorDoc =  await getDoc(doc(db, "articles",`${cursorId}`))
-	
-	let q = query(articlesRef, orderBy("publishedDate", "desc"), where("author.id", "==", "z7N9PDPdk10f19juqkAT"), limit(8))
-	if(cursorDoc?.exists()) {
-		q = query(articlesRef, orderBy("publishedDate", "desc"), where("author.id", "==", "z7N9PDPdk10f19juqkAT"), startAfter(cursorDoc), limit(8))
-	}
-	const querySnapshot = await getDocs(q)
-	const data: Article[] = querySnapshot?.docs?.map((doc) => ({
-		id: doc?.id,
-		title: doc.data()?.title,
-		contentFile: doc.data()?.contentFile,
-		publishedDate: new Date(doc?.data()?.publishedDate.seconds * 1000 + doc?.data()?.publishedDate.nanoseconds / 1000000),
-		editedDates: doc.data()?.editedDates,
-		state: doc.data()?.state,
-		main_photo_url: doc.data()?.main_photo_url
-	}))
-
-	return NextResponse.json(data)
+  const cursor = req.nextUrl.searchParams.get("cursorId");
+  if (cursor && !/^[A-Za-z0-9_-]{1,128}$/.test(cursor)) return NextResponse.json([], { status: 400 });
+  try {
+    // The public Firestore rule requires this filter. Sort this small catalog
+    // here so there is no composite ordered index to provision before cutover.
+    const snap = await getDocs(query(collection(db, "articles"), where("state", "==", "PUBLISHED")));
+    const visible = snap.docs.filter((d) => d.data().author?.id === AUTHOR_ID).map((d) => {
+      const a = d.data();
+      return { id: d.id, title: a.title, contentFile: a.contentFile,
+        contentMarkdown: typeof a.contentMarkdown === "string" ? a.contentMarkdown : undefined,
+        publishedDate: a.publishedDate?.toDate?.() ?? new Date(0),
+        editedDates: a.editedDates, state: a.state, main_photo_url: a.main_photo_url };
+    });
+    visible.sort((a, b) => b.publishedDate.getTime() - a.publishedDate.getTime() || a.id.localeCompare(b.id));
+    const index = cursor ? visible.findIndex((x) => x.id === cursor) : -1;
+    if (cursor && index === -1) return NextResponse.json([]);
+    return NextResponse.json(visible.slice(index + 1, index + 9));
+  } catch {
+    return NextResponse.json({ error: "No se pudieron cargar los artículos." }, { status: 503 });
+  }
 }

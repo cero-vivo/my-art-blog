@@ -5,6 +5,8 @@ import MarkdownReader from '../markdown-reader/markdown-reader'
 import styles from "./article-card.module.css"
 import { longDateFormat } from '@/utils/formats'
 import { ArticleCover } from './article-cover'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import { colors } from '@/theme/colors'
 import { getRandomBackgroundColor } from '@/utils/ramdon-colors'
 
@@ -61,7 +63,9 @@ export const ArticleCard: FC<ArticleCardProps> = (props) => {
 
                 <p className={styles.title}>{article.title}</p>
                 <div style={{position: "relative"}}>
-                    <MarkdownReader markdownUrl={article.contentFile?.url || ""} classes={styles.markdownContainer}/>
+                    {typeof article.contentMarkdown === "string" ? (
+                        <div className={styles.markdownContainer}><ReactMarkdown remarkPlugins={[remarkGfm]}>{article.contentMarkdown}</ReactMarkdown></div>
+                    ) : <MarkdownReader markdownUrl={article.contentFile?.url || ""} classes={styles.markdownContainer}/>}
                 </div>
                 <p className={styles.publishDate}>{longDateFormat(article?.publishedDate)}</p>
             </section>
