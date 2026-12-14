@@ -3,6 +3,7 @@ import React, { useState, useEffect, FC } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from "remark-gfm";
 import rehypeRaw from 'rehype-raw'
+import { ARTICLE_IMAGE_PLACEHOLDER, resolveBlogImage } from '@/utils/blog-images'
 import remarkDirective from 'remark-directive'
 //@ts-ignore
 import remarkUtf8 from "remark-utf8"
@@ -34,7 +35,15 @@ const MarkdownReader: FC<MarkdownReaderProps> = ({ markdownUrl, classes }) => {
 
 	return (
 		<div className={`${classes}`} style={{ display: "flex", flexDirection: "column", gap: 18, zIndex: 1 }}>
-			<ReactMarkdown remarkPlugins={[remarkGfm,remarkDirective, remarkUtf8]} rehypePlugins={[rehypeRaw]}>{markdownContent}</ReactMarkdown>
+			<ReactMarkdown components={{img: ({ node, src, alt, ...props }) => (
+        // Markdown images may be hosted externally and keep their existing layout.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img {...props} src={resolveBlogImage(src)} alt={alt ?? ''} onError={(event) => {
+          if (event.currentTarget.getAttribute('src') !== ARTICLE_IMAGE_PLACEHOLDER) {
+            event.currentTarget.src = ARTICLE_IMAGE_PLACEHOLDER;
+          }
+        }} />
+      )}} remarkPlugins={[remarkGfm,remarkDirective, remarkUtf8]} rehypePlugins={[rehypeRaw]}>{markdownContent}</ReactMarkdown>
 		</div>
 	)
 }
