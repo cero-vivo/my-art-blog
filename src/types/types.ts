@@ -17,7 +17,8 @@ export enum ArticleState {
 export interface Article {
     id?: string
     title: string
-    contentFile: ContentFile
+    contentFile?: ContentFile
+    contentMarkdown?: string
     publishedDate: Date
     editedDates?: Date[]
     state: ArticleState
